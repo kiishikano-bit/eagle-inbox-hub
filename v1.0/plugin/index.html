@@ -13,7 +13,7 @@
       <div class="brand">
         <img class="brand-logo" src="./logo.png" alt="Logo" />
         <div>
-          <div class="brand-title">收件箱吸附与 AI 索引 <span class="badge">v1.0</span></div>
+          <div class="brand-title">收件箱吸附与 AI 索引 <span class="badge">v1.1</span></div>
           <div class="lib-meta">
             <span class="lib-chip">当前库：<strong id="lib-name">加载中...</strong></span>
             <span class="lib-path" id="lib-path" title="">-</span>
@@ -76,16 +76,17 @@
             <table class="data-table">
               <thead>
                 <tr>
+                  <th style="width:68px;">缩略图</th>
                   <th>文件名</th>
                   <th>来源收件箱</th>
                   <th>元数据</th>
-                  <th>目标分类（含新建提示）</th>
+                  <th>目标分类（白名单校验）</th>
                   <th>清洗后标签</th>
                   <th>备注/提示词摘要</th>
                 </tr>
               </thead>
               <tbody id="preview-tbody">
-                <tr><td colspan="6" class="empty-cell">暂无待处理预览，请点击上方「扫描待吸附」</td></tr>
+                <tr><td colspan="7" class="empty-cell">暂无待处理预览，请点击上方「扫描待吸附」</td></tr>
               </tbody>
             </table>
           </div>
@@ -177,12 +178,49 @@
         <div class="card">
           <div class="card-head">
             <div>
+              <h3>文件夹准入白名单</h3>
+              <p class="subtext">仅以下已定义准入条件的文件夹允许 AI 投递，其余及未命中素材自动归入未分类（严禁自动新建文件夹）。</p>
+            </div>
+            <button id="btn-add-whitelist-folder" class="btn btn-xs btn-secondary">+ 添加准入文件夹</button>
+          </div>
+          <div id="folder-whitelist-list" class="stack-sm"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
               <h3>标准标签分组词表（供写入 00_投递规范.md 约束 AI 口径）</h3>
               <p class="subtext">每组一行，逗号或顿号分隔标签。</p>
             </div>
             <button id="btn-add-tag-group" class="btn btn-xs btn-secondary">+ 添加分组</button>
           </div>
           <div id="tag-groups-list" class="stack-sm"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>补充与自定义投递要求（非结构化，当前库共用）</h3>
+              <p class="subtext">支持自由书写偏好、备注格式或特殊禁令；此处内容会持久保存并自动嵌入 00_投递规范.md 第五节。</p>
+            </div>
+          </div>
+          <textarea id="spec-custom-notes" class="spec-textarea" rows="4" placeholder="例如：1. 人像图请在 annotation 中补充景别、布光与镜头参数；&#10;2. 未确定归属项目的参考图一律将 folders 留空 []，不要勉强塞进白名单目录。"></textarea>
+        </div>
+
+        <div class="card">
+          <div class="card-head spec-preview-head">
+            <div>
+              <h3>完整 00_投递规范.md 预览与编辑</h3>
+              <p class="subtext">下方实时展示同步写入收件箱的完整规范文本；如需直接修改全文措辞，可点击解锁直接编辑全文。</p>
+            </div>
+            <div class="btn-group spec-preview-controls">
+              <select id="spec-preview-inbox" class="spec-inbox-select" title="选择预览目标收件箱"></select>
+              <span id="spec-mode-badge" class="badge badge-ok">自动联动生成</span>
+              <button id="btn-toggle-full-edit" class="btn btn-xs btn-secondary">解锁直接编辑全文</button>
+              <button id="btn-reset-full-spec" class="btn btn-xs btn-warning">恢复自动生成</button>
+            </div>
+          </div>
+          <textarea id="spec-full-md" class="spec-textarea spec-textarea-mono" rows="16" readonly></textarea>
         </div>
       </section>
 
@@ -296,6 +334,22 @@
       <div class="modal-actions">
         <button id="btn-cancel-inbox" class="btn btn-secondary">取消</button>
         <button id="btn-save-inbox" class="btn btn-primary">保存收件箱</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 缩略图放大预览弹窗 -->
+  <div id="modal-img-preview" class="modal-backdrop hidden">
+    <div class="modal img-preview-modal">
+      <div class="card-head" style="margin-bottom:10px;">
+        <div>
+          <h3 id="img-preview-title" style="margin:0;">图片预览</h3>
+          <div id="img-preview-meta" class="subtext"></div>
+        </div>
+        <button id="btn-close-img-preview" class="btn btn-xs btn-secondary">关闭</button>
+      </div>
+      <div class="img-preview-stage">
+        <img id="img-preview-full" src="" alt="预览大图" />
       </div>
     </div>
   </div>

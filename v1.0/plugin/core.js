@@ -13,15 +13,45 @@
   const path = require("path");
   const os = require("os");
   const crypto = require("crypto");
+  const { pathToFileURL } = require("url");
 
 const CLOUD_TARGET_LIB = "I:\\我的云端硬盘\\AIGC视觉参考库.library";
 const CLOUD_DEFAULT_INBOX = "I:\\我的云端硬盘\\Eagle收件箱";
 const CLOUD_DEFAULT_INDEX = "I:\\我的云端硬盘\\AIGC视觉参考库_索引";
 
-const SUPPORTED_EXTS = new Set([
-  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".svg", ".avif",
-  ".mp4", ".mov", ".webm", ".mkv", ".mp3", ".wav", ".flac", ".pdf", ".psd", ".ai"
+const IMAGE_PREVIEW_EXTS = new Set([
+  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif"
 ]);
+
+const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm", ".mkv"]);
+const AUDIO_EXTS = new Set([".mp3", ".wav", ".flac"]);
+
+const SUPPORTED_EXTS = new Set([
+  ...IMAGE_PREVIEW_EXTS,
+  ".tiff", ".tif",
+  ...VIDEO_EXTS,
+  ...AUDIO_EXTS,
+  ".pdf", ".psd", ".ai"
+]);
+
+function getMediaKind(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  if (IMAGE_PREVIEW_EXTS.has(ext) || ext === ".tiff" || ext === ".tif") return "image";
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  return "doc";
+}
+
+function toPreviewFileUrl(filePath) {
+  if (!filePath) return "";
+  const ext = path.extname(String(filePath)).toLowerCase();
+  if (!IMAGE_PREVIEW_EXTS.has(ext)) return "";
+  try {
+    return pathToFileURL(path.resolve(String(filePath))).href;
+  } catch {
+    return "";
+  }
+}
 
 function getDefaultConfigPath() {
   return path.join(os.homedir(), "AppData", "Roaming", "Eagle", "eagle-ai-inbox-hub-config.json");
@@ -88,10 +118,15 @@ function createInitialLibraryConfig(libraryPath, libraryName = "") {
           enabled: true,
           archiveDir: path.join(CLOUD_DEFAULT_INBOX, "_已入库归档"),
           defaultFolderId: "",
-          defaultFolderName: "08-风格提示词样本",
+          defaultFolderName: "",
           defaultTags: ["收件箱入库"]
         }
       ],
+      folderRules: {
+        mode: "whitelist",
+        allowAutoCreate: false,
+        whitelist: []
+      },
       tagRules: {
         trimSpaces: true,
         deduplicate: true,
@@ -111,6 +146,11 @@ function createInitialLibraryConfig(libraryPath, libraryName = "") {
           { group: "管理状态", tags: ["收件箱入库", "待整理", "精选定标"] }
         ]
       },
+      specConfig: {
+        customNotes: "",
+        useCustomFullMarkdown: false,
+        customFullMarkdown: ""
+      },
       indexConfig: {
         outputDir: CLOUD_DEFAULT_INDEX,
         lastGeneratedAt: "",
@@ -128,12 +168,22 @@ function createInitialLibraryConfig(libraryPath, libraryName = "") {
     libraryName: resolvedName,
     libraryPath,
     inboxes: [],
+    folderRules: {
+      mode: "whitelist",
+      allowAutoCreate: false,
+      whitelist: []
+    },
     tagRules: {
       trimSpaces: true,
       deduplicate: true,
       caseNormalize: false,
       synonyms: [],
       standardTagGroups: []
+    },
+    specConfig: {
+      customNotes: "",
+      useCustomFullMarkdown: false,
+      customFullMarkdown: ""
     },
     indexConfig: {
       outputDir: "",
@@ -144,6 +194,70 @@ function createInitialLibraryConfig(libraryPath, libraryName = "") {
     automation: {
       autoScanOnOpen: false,
       autoRefreshIndexAfterImport: false
+    }
+  };
+}
+
+/**
+ * Normalize legacy or partial library configs while preserving all existing user entries.
+ */
+function normalizeLibraryConfig(cfg, libraryPath = "", libraryName = "") {
+  const base = (cfg && typeof cfg === "object") ? cfg : {};
+  const resolvedPath = libraryPath || base.libraryPath || "";
+  const resolvedName = base.libraryName || libraryName || path.basename(String(resolvedPath || ""), ".library") || "未命名资源库";
+
+  const rawWhitelist = (base.folderRules && Array.isArray(base.folderRules.whitelist))
+    ? base.folderRules.whitelist
+    : [];
+  const whitelist = rawWhitelist
+    .filter(item => item && (item.folderId || item.folderPath))
+    .map(item => ({
+      folderId: String(item.folderId || "").trim(),
+      folderPath: String(item.folderPath || "").trim(),
+      definition: String(item.definition || "")
+    }));
+
+  const rawTagRules = (base.tagRules && typeof base.tagRules === "object") ? base.tagRules : {};
+  const rawSpec = (base.specConfig && typeof base.specConfig === "object") ? base.specConfig : {};
+  const rawIndex = (base.indexConfig && typeof base.indexConfig === "object") ? base.indexConfig : {};
+  const rawAuto = (base.automation && typeof base.automation === "object") ? base.automation : {};
+
+  return {
+    ...base,
+    libraryName: resolvedName,
+    libraryPath: resolvedPath,
+    inboxes: Array.isArray(base.inboxes) ? base.inboxes.map(ibx => ({
+      ...ibx,
+      defaultFolderId: String((ibx && ibx.defaultFolderId) || ""),
+      defaultFolderName: String((ibx && ibx.defaultFolderName) || ""),
+      defaultTags: Array.isArray(ibx && ibx.defaultTags) ? ibx.defaultTags : []
+    })) : [],
+    folderRules: {
+      mode: "whitelist",
+      allowAutoCreate: false,
+      whitelist
+    },
+    tagRules: {
+      trimSpaces: rawTagRules.trimSpaces !== false,
+      deduplicate: rawTagRules.deduplicate !== false,
+      caseNormalize: !!rawTagRules.caseNormalize,
+      synonyms: Array.isArray(rawTagRules.synonyms) ? rawTagRules.synonyms : [],
+      standardTagGroups: Array.isArray(rawTagRules.standardTagGroups) ? rawTagRules.standardTagGroups : []
+    },
+    specConfig: {
+      customNotes: String(rawSpec.customNotes || ""),
+      useCustomFullMarkdown: !!rawSpec.useCustomFullMarkdown,
+      customFullMarkdown: String(rawSpec.customFullMarkdown || "")
+    },
+    indexConfig: {
+      outputDir: String(rawIndex.outputDir || ""),
+      lastGeneratedAt: String(rawIndex.lastGeneratedAt || ""),
+      lastItemCount: Number(rawIndex.lastItemCount || 0),
+      lastDurationMs: Number(rawIndex.lastDurationMs || 0)
+    },
+    automation: {
+      autoScanOnOpen: !!rawAuto.autoScanOnOpen,
+      autoRefreshIndexAfterImport: !!rawAuto.autoRefreshIndexAfterImport
     }
   };
 }
@@ -171,19 +285,14 @@ function getLibraryConfig(libraryPath, libraryName = "", configPath = getDefault
     writeJsonNoBom(configPath, all);
     return initial;
   }
-  const existing = all.libraries[key];
-  if (libraryName && !existing.libraryName) existing.libraryName = libraryName;
-  return existing;
+  return normalizeLibraryConfig(all.libraries[key], libraryPath, libraryName);
 }
 
 function saveLibraryConfig(libraryPath, libConfig, configPath = getDefaultConfigPath()) {
   const key = normalizeWinPath(libraryPath);
   if (!key) throw new Error("libraryPath 不能为空");
   const all = loadAllConfig(configPath);
-  all.libraries[key] = {
-    ...libConfig,
-    libraryPath
-  };
+  all.libraries[key] = normalizeLibraryConfig(libConfig, libraryPath, libConfig && libConfig.libraryName);
   writeJsonNoBom(configPath, all);
   return all.libraries[key];
 }
@@ -315,13 +424,56 @@ function listInboxMediaFiles(inboxPath) {
 }
 
 /**
- * Scan all enabled inboxes and return preview items with resolved folders, tags, and metadata.
+ * Resolve configured folder whitelist entries against live Eagle folder maps.
+ */
+function resolveAllowedWhitelist(libConfig, folderMaps = { pathMap: {}, idMap: {} }) {
+  const pathMap = folderMaps.pathMap || {};
+  const idMap = folderMaps.idMap || {};
+  const whitelist = (libConfig && libConfig.folderRules && Array.isArray(libConfig.folderRules.whitelist))
+    ? libConfig.folderRules.whitelist
+    : [];
+
+  const allowedById = new Map();
+  const allowedList = [];
+
+  for (const entry of whitelist) {
+    if (!entry) continue;
+    const rawId = entry.folderId ? String(entry.folderId).trim() : "";
+    const rawPath = entry.folderPath ? String(entry.folderPath).trim() : "";
+    let resolvedId = "";
+    let resolvedPath = "";
+
+    if (rawId && idMap[rawId]) {
+      resolvedId = rawId;
+      resolvedPath = idMap[rawId];
+    } else if (rawPath && pathMap[rawPath]) {
+      resolvedId = pathMap[rawPath];
+      resolvedPath = idMap[resolvedId] || rawPath;
+    }
+
+    if (resolvedId && !allowedById.has(resolvedId)) {
+      const resolved = {
+        folderId: resolvedId,
+        folderPath: resolvedPath,
+        definition: String(entry.definition || "").trim()
+      };
+      allowedById.set(resolvedId, resolved);
+      allowedList.push(resolved);
+    }
+  }
+
+  return { allowedById, allowedList };
+}
+
+/**
+ * Scan all enabled inboxes and return preview items validated against the folder whitelist.
  */
 function scanInboxes(libConfig, folderMaps = { pathMap: {}, idMap: {} }) {
   const results = [];
   const inboxSummaries = [];
   const pathMap = folderMaps.pathMap || {};
   const idMap = folderMaps.idMap || {};
+  const { allowedById } = resolveAllowedWhitelist(libConfig, folderMaps);
 
   for (const inbox of (libConfig.inboxes || [])) {
     if (!inbox || !inbox.enabled) continue;
@@ -356,28 +508,54 @@ function scanInboxes(libConfig, folderMaps = { pathMap: {}, idMap: {} }) {
       const stat = fs.statSync(filePath);
 
       const itemName = meta.name ? String(meta.name).trim() : parsed.name;
-      let rawFolders = Array.isArray(meta.folders)
+      const rawFolders = Array.isArray(meta.folders)
         ? meta.folders.map(x => String(x).trim()).filter(Boolean)
         : [];
 
+      const targetFolderIds = [];
+      const targetFolders = [];
+      const rejectedFolders = [];
+      const seenAcceptedIds = new Set();
+
+      for (const spec of rawFolders) {
+        const fid = pathMap[spec] || pathMap[spec.split("/").pop()] || (idMap[spec] ? spec : "");
+        if (!fid) {
+          rejectedFolders.push({ spec, reason: "目录不存在" });
+          continue;
+        }
+        const entry = allowedById.get(fid);
+        if (!entry) {
+          rejectedFolders.push({ spec, reason: "未加入白名单" });
+          continue;
+        }
+        if (!seenAcceptedIds.has(fid)) {
+          seenAcceptedIds.add(fid);
+          targetFolderIds.push(fid);
+          targetFolders.push(entry.folderPath);
+        }
+      }
+
       let usedDefaultFolder = false;
-      if (rawFolders.length === 0) {
+      if (targetFolderIds.length === 0) {
+        let defaultFid = "";
+        let defaultPath = "";
         if (inbox.defaultFolderId && idMap[inbox.defaultFolderId]) {
-          rawFolders = [idMap[inbox.defaultFolderId]];
-          usedDefaultFolder = true;
+          defaultFid = inbox.defaultFolderId;
+          defaultPath = idMap[defaultFid];
         } else if (inbox.defaultFolderName) {
-          rawFolders = [String(inbox.defaultFolderName).trim()];
+          const candidateName = String(inbox.defaultFolderName).trim();
+          if (candidateName && pathMap[candidateName]) {
+            defaultFid = pathMap[candidateName];
+            defaultPath = idMap[defaultFid] || candidateName;
+          }
+        }
+        if (defaultFid) {
+          targetFolderIds.push(defaultFid);
+          targetFolders.push(defaultPath);
           usedDefaultFolder = true;
         }
       }
 
-      const missingFolders = rawFolders.filter(spec => !pathMap[spec] && !pathMap[spec.split("/").pop()]);
-      const combinedTags = [
-        ...(Array.isArray(meta.tags) ? meta.tags : []),
-        ...(!hasJson || rawFolders.length === 0 || usedDefaultFolder ? (inbox.defaultTags || []) : [])
-      ];
-      // Also merge inbox defaultTags if user configured defaultTags to always append?
-      // Wait: keep defaultTags always appended if configured, normalized with deduplication.
       const mergedRawTags = [
         ...(Array.isArray(meta.tags) ? meta.tags : []),
         ...(Array.isArray(inbox.defaultTags) ? inbox.defaultTags : [])
@@ -392,11 +570,15 @@ function scanInboxes(libConfig, folderMaps = { pathMap: {}, idMap: {} }) {
         filePath,
         fileName: parsed.base,
         sizeBytes: stat.size,
+        mediaKind: getMediaKind(filePath),
+        previewUrl: toPreviewFileUrl(filePath),
         metaFilePath,
         hasJson,
         itemName,
-        targetFolders: rawFolders,
-        missingFolders,
+        targetFolderIds,
+        targetFolders,
+        rejectedFolders,
+        missingFolders: rejectedFolders.map(r => r.spec),
         usedDefaultFolder,
         tags: normalizedTags,
         annotation: meta.annotation ? String(meta.annotation) : "",
@@ -512,24 +694,31 @@ function deleteArchiveBatch(batchPath, archiveRoot) {
 }
 
 /**
- * Generate 00_投递规范.md content tailored to the current library, inbox defaults, and tag standards.
+ * Generate 00_投递规范.md content tailored to the current library, whitelist rules, tag standards, and custom notes.
  */
 function generateDeliverySpecMarkdown(libConfig, inbox, foldersInput = []) {
-  const { treeLines } = buildFolderMaps(foldersInput);
-  const tagRules = libConfig.tagRules || {};
-  const defaultFolderText = inbox.defaultFolderName || "未分类";
-  const defaultTagsText = (inbox.defaultTags && inbox.defaultTags.length > 0)
-    ? inbox.defaultTags.map(t => `\`${t}\``).join("、")
+  const folderMaps = buildFolderMaps(foldersInput);
+  const { allowedList } = resolveAllowedWhitelist(libConfig, folderMaps);
+  const tagRules = (libConfig && libConfig.tagRules) || {};
+  const specConfig = (libConfig && libConfig.specConfig) || {};
+  const targetInbox = inbox || {};
+  const defaultFolderText = targetInbox.defaultFolderName || "未分类";
+  const defaultTagsText = (targetInbox.defaultTags && targetInbox.defaultTags.length > 0)
+    ? targetInbox.defaultTags.map(t => `\`${t}\``).join("、")
     : "（无默认追加标签）";
 
-  let md = `# Eagle 收件箱投递规范（${libConfig.libraryName || "当前资源库"}）\n\n`;
-  md += `> 收件箱名称：**${inbox.name || "默认收件箱"}**｜所属资源库：\`${libConfig.libraryPath}\`\n`;
+  const exampleFolders = allowedList.length > 0 ? [allowedList[0].folderPath] : [];
+
+  let md = `# Eagle 收件箱投递规范（${(libConfig && libConfig.libraryName) || "当前资源库"}）\n\n`;
+  md += `> 收件箱名称：**${targetInbox.name || "默认收件箱"}**｜所属资源库：\`${(libConfig && libConfig.libraryPath) || ""}\`\n`;
   md += `> 更新时间：\`${getNowIso()}\`｜由 Eagle 4.0 插件《收件箱吸附与AI索引》自动同步生成。\n\n`;
 
   md += `## 一、核心铁律（防坏库、省 Token）\n\n`;
   md += `1. **严禁直接写入 \`.library\` 内部**：任何外部脚本或 AI 不得直接创建、修改或删除资源库内部文件与 JSON；所有新增素材一律投入本文件夹。\n`;
-  md += `2. **严禁直接遍历 \`.library/images/\` 找图**：AI 检索参考图时请直接读取轻量索引：`;
-  if (libConfig.indexConfig && libConfig.indexConfig.outputDir) {
+  md += `2. **文件夹与标签严格分工**：**标签（\`tags\`）用来描述素材特质**（如风格、景别、光影、模型、主体等）；**文件夹（\`folders\`）仅用于归属项目、人物设计或探索课题**，遵循严格的白名单准入制度。\n`;
+  md += `3. **严禁自造新目录**：AI 不得臆造或新建未授权的文件夹；不符合下方任何准入条件的素材，**一律将 \`folders\` 设为 \`[]\`**，系统将自动存入「${defaultFolderText}」。\n`;
+  md += `4. **严禁直接遍历 \`.library/images/\` 找图**：AI 检索参考图时请直接读取轻量索引：`;
+  if (libConfig && libConfig.indexConfig && libConfig.indexConfig.outputDir) {
     md += `\n   - 人类/云端 AI 总表：\`${path.join(libConfig.indexConfig.outputDir, "eagle_index.md")}\`\n`;
     md += `   - 机器过滤索引：\`${path.join(libConfig.indexConfig.outputDir, "eagle_index.json")}\`\n\n`;
   } else {
@@ -541,19 +730,30 @@ function generateDeliverySpecMarkdown(libConfig, inbox, foldersInput = []) {
   md += "```json\n";
   md += JSON.stringify({
     name: "雨夜霓虹街景_35mm",
-    folders: [defaultFolderText === "未分类" ? "01-画风与光影参考" : defaultFolderText],
+    folders: exampleFolders,
     tags: ["35mm", "雨夜霓虹", "Seedream5.5"],
     annotation: "47° diagonal FOV, wet asphalt reflections, warm-orange horizontal flare...",
     website: "https://example.com/source"
   }, null, 2);
   md += "\n```\n\n";
-  md += `- \`folders\`：目标分类数组，支持一级名称或 \`父分类/子分类\` 路径；**插件原生支持同时归入多个文件夹**，若分类尚不存在将自动按级创建。\n`;
-  md += `- 若投递裸图（无 \`.json\`）或未填 \`folders\`，本收件箱将自动套用默认分类：**\`${defaultFolderText}\`**。\n`;
+  md += `- \`folders\`：目标项目/课题文件夹数组。**仅允许填写第三节白名单中列出的目录名称或路径**；插件绝不会自动新建目录，任何未在白名单中的路径或不存在目录都会被忽略。\n`;
+  md += `- 若投递裸图（无 \`.json\`）、\`folders\` 留空 \`[]\` 或全部未命中白名单，本收件箱将自动兜底归入：**\`${defaultFolderText}\`**。\n`;
   md += `- 本收件箱默认追加标签：${defaultTagsText}。\n`;
-  md += `- 吸附成功后，原文件与 \`.json\` 将自动移至 \`${inbox.archiveDir || path.join(inbox.path || "", "_已入库归档")}\\YYYY-MM-DD\\\`，可在插件「归档管理」页按日期手动清理。\n\n`;
+  md += `- 吸附成功后，原文件与 \`.json\` 将自动移至 \`${targetInbox.archiveDir || path.join(targetInbox.path || "", "_已入库归档")}\\YYYY-MM-DD\\\`，可在插件「归档管理」页按日期手动清理。\n\n`;
 
-  md += `## 三、当前资源库可用分类目录\n\n`;
-  md += (treeLines.length > 0 ? treeLines.join("\n") : "- （当前库暂无预设分类，可直接在 folders 中填写名称自动新建）") + "\n\n";
+  md += `## 三、允许投递的文件夹准入白名单\n\n`;
+  if (allowedList.length > 0) {
+    md += `只有明确符合以下**准入条件**的素材才允许填写对应文件夹，否则请留空 \`[]\`：\n\n`;
+    md += `| 文件夹路径 | 文件夹 ID | 准入条件与适用范围 |\n`;
+    md += `| --- | --- | --- |\n`;
+    for (const item of allowedList) {
+      const def = item.definition ? escapeMdCell(item.definition) : "（未填写说明，请仅投递明确属于该项目的素材）";
+      md += `| \`${escapeMdCell(item.folderPath)}\` | \`${escapeMdCell(item.folderId)}\` | ${def} |\n`;
+    }
+    md += `\n`;
+  } else {
+    md += `> 当前资源库**未开放任何自动入库白名单文件夹**，所有投递请一律将 \`folders\` 设为 \`[]\`（自动存入「${defaultFolderText}」）。\n\n`;
+  }
 
   md += `## 四、标签清洗与标准词表\n\n`;
   md += `- 清洗规则：去首尾空格（${tagRules.trimSpaces !== false ? "开启" : "关闭"}）、去重（${tagRules.deduplicate !== false ? "开启" : "关闭"}）、同义词自动归一化（${(tagRules.synonyms || []).length} 条映射）。\n`;
@@ -568,15 +768,49 @@ function generateDeliverySpecMarkdown(libConfig, inbox, foldersInput = []) {
     md += `- 同义词归一化规则：${tagRules.synonyms.map(s => `\`${s.from}\` → \`${s.to}\``).join("；")}\n`;
   }
 
+  const customNotes = specConfig.customNotes ? String(specConfig.customNotes).trim() : "";
+  if (customNotes) {
+    md += `\n## 五、补充与自定义投递要求\n\n${customNotes}\n`;
+  }
+
   return md;
+}
+
+/**
+ * Resolve final 00_投递规范.md content (auto-generated or user full-text override).
+ */
+function getEffectiveDeliverySpecMarkdown(libConfig, inbox, foldersInput = []) {
+  const specConfig = (libConfig && libConfig.specConfig) || {};
+  if (specConfig.useCustomFullMarkdown && String(specConfig.customFullMarkdown || "").trim()) {
+    return String(specConfig.customFullMarkdown);
+  }
+  return generateDeliverySpecMarkdown(libConfig, inbox, foldersInput);
 }
 
 function writeDeliverySpec(libConfig, inbox, foldersInput = []) {
   if (!inbox || !inbox.path) throw new Error("收件箱路径不能为空");
   const specPath = path.join(inbox.path, "00_投递规范.md");
-  const content = generateDeliverySpecMarkdown(libConfig, inbox, foldersInput);
+  const content = getEffectiveDeliverySpecMarkdown(libConfig, inbox, foldersInput);
   writeTextNoBom(specPath, content);
   return specPath;
+}
+
+/**
+ * Initialize a newly added or relocated inbox directory by creating it if needed and writing 00_投递规范.md.
+ */
+function initializeInbox(libConfig, inbox, foldersInput = []) {
+  if (!inbox || !inbox.path) throw new Error("收件箱路径不能为空");
+  let createdDir = false;
+  if (!fs.existsSync(inbox.path)) {
+    fs.mkdirSync(inbox.path, { recursive: true });
+    createdDir = true;
+  }
+  const specPath = writeDeliverySpec(libConfig, inbox, foldersInput);
+  return {
+    inboxPath: inbox.path,
+    specPath,
+    createdDir
+  };
 }
 
 function escapeMdCell(str) {
@@ -674,7 +908,10 @@ function exportLightweightIndex({ libraryPath, outputDir, folders = [], items = 
     CLOUD_TARGET_LIB,
     CLOUD_DEFAULT_INBOX,
     CLOUD_DEFAULT_INDEX,
+    IMAGE_PREVIEW_EXTS,
     SUPPORTED_EXTS,
+    getMediaKind,
+    toPreviewFileUrl,
     getDefaultConfigPath,
     normalizeWinPath,
     getNowIso,
@@ -684,18 +921,22 @@ function exportLightweightIndex({ libraryPath, outputDir, folders = [], items = 
     writeTextNoBom,
     makeInboxId,
     createInitialLibraryConfig,
+    normalizeLibraryConfig,
     loadAllConfig,
     getLibraryConfig,
     saveLibraryConfig,
     normalizeTags,
     buildFolderMaps,
+    resolveAllowedWhitelist,
     listInboxMediaFiles,
     scanInboxes,
     archiveImportedFiles,
     listArchiveBatches,
     deleteArchiveBatch,
     generateDeliverySpecMarkdown,
+    getEffectiveDeliverySpecMarkdown,
     writeDeliverySpec,
+    initializeInbox,
     exportLightweightIndex
   };
 });

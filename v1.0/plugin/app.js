@@ -15,7 +15,8 @@
     folderMaps: { pathMap: {}, idMap: {}, treeLines: [], flatOptions: [], rootNodes: [] },
     previewItems: [],
     archiveBatches: [],
-    isImporting: false
+    isImporting: false,
+    isFullSpecUnlocked: false
   };
 
   let hasInitialized = false;
@@ -139,47 +140,9 @@
     return Array.isArray(folders) ? folders.map(serializeEagleFolder).filter(Boolean) : [];
   }
 
-  async function ensureFolderPathViaEagle(folderSpec) {
-    const parts = String(folderSpec || "").split("/").map(s => s.trim()).filter(Boolean);
-    if (parts.length === 0) return "";
-
-    const pathMap = state.folderMaps.pathMap || {};
-    let currentPath = "";
-    let parentId = "";
-
-    for (const part of parts) {
-      currentPath = currentPath ? `${currentPath}/${part}` : part;
-      if (pathMap[currentPath]) {
-        parentId = pathMap[currentPath];
-        continue;
-      }
-      if (!currentPath.includes("/") && pathMap[part]) {
-        parentId = pathMap[part];
-        continue;
-      }
-
-      let created;
-      if (parentId && typeof eagle.folder.createSubfolder === "function") {
-        created = await eagle.folder.createSubfolder(parentId, { name: part });
-      } else {
-        const opts = parentId ? { name: part, parent: parentId } : { name: part };
-        created = await eagle.folder.create(opts);
-      }
-
-      if (!created || !created.id) {
-        throw new Error(`创建分类失败: ${currentPath}`);
-      }
-      parentId = created.id;
-      pathMap[currentPath] = parentId;
-      if (!pathMap[part]) pathMap[part] = parentId;
-      state.folderMaps.idMap[parentId] = currentPath;
-    }
-
-    return parentId;
-  }
-
   async function refreshLibraryContext(triggerAutoScan = false) {
     hasInitialized = true;
+    state.isFullSpecUnlocked = false;
     try {
       applyTheme();
       const { libraryPath, libraryName } = await getActiveLibraryInfo();
@@ -272,28 +235,60 @@
     });
   }
 
+  function getMediaBadgeLabel(mediaKind) {
+    if (mediaKind === "video") return "VID";
+    if (mediaKind === "audio") return "AUD";
+    if (mediaKind === "image") return "IMG";
+    return "DOC";
+  }
+
+  function openImagePreviewModal(item) {
+    if (!item || !item.previewUrl) return;
+    $("img-preview-title").textContent = item.fileName || "图片预览";
+    $("img-preview-meta").textContent = `${item.inboxName || ""} ｜ ${formatBytes(item.sizeBytes)}`;
+    $("img-preview-full").src = item.previewUrl;
+    $("modal-img-preview").classList.remove("hidden");
+  }
+
+  function closeImagePreviewModal() {
+    $("modal-img-preview").classList.add("hidden");
+    $("img-preview-full").src = "";
+  }
+
   function renderPreviewTable() {
     const tbody = $("preview-tbody");
     $("pill-pending").textContent = String(state.previewItems.length);
 
     if (state.previewItems.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">当前已启用收件箱没有待吸附素材</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">当前已启用收件箱没有待吸附素材</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = state.previewItems.map(item => {
+    tbody.innerHTML = state.previewItems.map((item, idx) => {
+      const thumbFallbackLabel = getMediaBadgeLabel(item.mediaKind);
+      const thumbHtml = item.previewUrl
+        ? `<img class="preview-thumb js-preview-thumb" src="${escapeHtml(item.previewUrl)}" loading="lazy" decoding="async" data-idx="${idx}" alt="${escapeHtml(item.fileName)}" title="点击查看大图" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="preview-thumb-fallback" style="display:none;">${thumbFallbackLabel}</div>`
+        : `<div class="preview-thumb-fallback">${thumbFallbackLabel}</div>`;
+
       const metaBadge = item.hasJson
         ? `<span class="badge badge-ok">带 .json</span>`
         : `<span class="badge badge-warn">裸图兜底</span>`;
-      const folderHtml = (item.targetFolders.length > 0 ? item.targetFolders : ["未分类"]).map(f => {
-        const isNew = item.missingFolders.includes(f);
-        return `<span class="badge ${isNew ? "badge-warn" : ""}">${escapeHtml(f)}${isNew ? " (新建)" : ""}</span>`;
-      }).join(" ");
+
+      const acceptedHtml = item.targetFolders.length > 0
+        ? item.targetFolders.map(f => `<span class="badge">${escapeHtml(f)}${item.usedDefaultFolder ? " (兜底)" : ""}</span>`).join(" ")
+        : `<span class="badge badge-outline">未分类</span>`;
+
+      const rejectedHtml = (item.rejectedFolders || []).map(r =>
+        `<span class="badge badge-warn" title="白名单校验未通过，不会写入或自动新建此目录">${escapeHtml(r.spec)} (${escapeHtml(r.reason)}→已忽略)</span>`
+      ).join(" ");
+
+      const folderHtml = [acceptedHtml, rejectedHtml].filter(Boolean).join(" ");
       const tagHtml = item.tags.length > 0 ? escapeHtml(item.tags.join(", ")) : "-";
       const ann = item.annotation ? (item.annotation.length > 60 ? item.annotation.slice(0, 57) + "..." : item.annotation) : "-";
 
       return `
         <tr>
+          <td>${thumbHtml}</td>
           <td><strong>${escapeHtml(item.fileName)}</strong><div class="subtext">${formatBytes(item.sizeBytes)}</div></td>
           <td>${escapeHtml(item.inboxName)}</td>
           <td>${metaBadge}</td>
@@ -303,6 +298,13 @@
         </tr>
       `;
     }).join("");
+
+    tbody.querySelectorAll(".js-preview-thumb").forEach(img => {
+      img.onclick = () => {
+        const idx = Number(img.getAttribute("data-idx"));
+        openImagePreviewModal(state.previewItems[idx]);
+      };
+    });
   }
 
   function runScan(silent = false) {
@@ -346,23 +348,15 @@
 
     let okCount = 0;
     let failCount = 0;
-    const createdFolders = new Set();
+    let uncategorizedCount = 0;
+    let ignoredFolderCount = 0;
 
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       progTitle.textContent = `正在导入：${it.fileName}`;
       try {
-        const folderIds = [];
-        for (const spec of it.targetFolders) {
-          const beforeCount = Object.keys(state.folderMaps.idMap).length;
-          const fid = await ensureFolderPathViaEagle(spec);
-          if (fid) {
-            folderIds.push(fid);
-            if (Object.keys(state.folderMaps.idMap).length > beforeCount) {
-              createdFolders.add(spec);
-            }
-          }
-        }
+        const folderIds = Array.isArray(it.targetFolderIds) ? it.targetFolderIds : [];
+        const rejected = Array.isArray(it.rejectedFolders) ? it.rejectedFolders : [];
 
         const opts = {
           name: it.itemName,
@@ -382,7 +376,13 @@
 
         const archived = core.archiveImportedFiles(it.filePath, it.metaFilePath, it.archiveDir);
         okCount++;
-        logEl.innerHTML += `<div class="result-row"><span class="badge badge-ok">成功</span> <strong>${escapeHtml(it.fileName)}</strong> → ID: <code>${escapeHtml(itemId)}</code>｜分类：${escapeHtml(it.targetFolders.join("、") || "未分类")}｜归档至：<code>${escapeHtml(path.basename(archived.dateFolder))}</code></div>`;
+        if (folderIds.length === 0) uncategorizedCount++;
+        ignoredFolderCount += rejected.length;
+
+        const rejectedText = rejected.length > 0
+          ? `｜已忽略非白名单目录：${rejected.map(r => `${r.spec}(${r.reason})`).join("、")}`
+          : "";
+        logEl.innerHTML += `<div class="result-row"><span class="badge badge-ok">成功</span> <strong>${escapeHtml(it.fileName)}</strong> → ID: <code>${escapeHtml(itemId)}</code>｜分类：${escapeHtml(it.targetFolders.join("、") || "未分类")}${escapeHtml(rejectedText)}｜归档至：<code>${escapeHtml(path.basename(archived.dateFolder))}</code></div>`;
       } catch (err) {
         failCount++;
         logEl.innerHTML += `<div class="result-row"><span class="badge badge-err">失败</span> <strong>${escapeHtml(it.fileName)}</strong>：${escapeHtml(err && err.message ? err.message : String(err))}（已保留原文件待重试）</div>`;
@@ -397,7 +397,8 @@
     pillsEl.innerHTML = `
       <span class="badge badge-ok">成功 ${okCount}</span>
       <span class="badge ${failCount > 0 ? "badge-err" : "badge-outline"}">失败 ${failCount}</span>
-      <span class="badge">新建分类 ${createdFolders.size}</span>
+      <span class="badge badge-outline">归入未分类 ${uncategorizedCount}</span>
+      <span class="badge ${ignoredFolderCount > 0 ? "badge-warn" : "badge-outline"}">忽略非白名单目录 ${ignoredFolderCount}</span>
     `;
 
     state.folders = await loadFoldersFromEagle();
@@ -497,6 +498,82 @@
     setToast(`已清理 ${targets.length} 个过期归档目录`);
   }
 
+  function renderWhitelistRows(whitelist, folderOptions) {
+    const wlContainer = $("folder-whitelist-list");
+    const items = Array.isArray(whitelist) ? whitelist : [];
+    const idMap = state.folderMaps.idMap || {};
+
+    wlContainer.innerHTML = items.map((w, idx) => {
+      const hasCurrent = !!(w.folderId && idMap[w.folderId]);
+      const optionsHtml = [`<option value="">-- 请选择文件夹 --</option>`]
+        .concat(
+          (!hasCurrent && w.folderId)
+            ? [`<option value="${escapeHtml(w.folderId)}" data-path="${escapeHtml(w.folderPath || w.folderId)}" selected>${escapeHtml(w.folderPath || w.folderId)} (库中已删除)</option>`]
+            : []
+        )
+        .concat(folderOptions.map(fo => {
+          const selected = (w.folderId && w.folderId === fo.id) || (!w.folderId && w.folderPath && (w.folderPath === fo.path || w.folderPath === fo.name));
+          return `<option value="${escapeHtml(fo.id)}" data-path="${escapeHtml(fo.path)}" ${selected ? "selected" : ""}>${escapeHtml(fo.path)}</option>`;
+        }))
+        .join("");
+
+      return `
+        <div class="inline-whitelist" data-wl-idx="${idx}">
+          <select class="js-wl-folder">${optionsHtml}</select>
+          <input type="text" class="js-wl-def" value="${escapeHtml(w.definition || "")}" placeholder="输入准入条件，如：仅收《XX短剧》角色与分镜视觉参考，不符合勿放" />
+          <button class="btn btn-xs btn-danger js-del-wl">删</button>
+        </div>
+      `;
+    }).join("") || `<div class="subtext">暂未配置白名单文件夹，所有投递将自动归入「未分类」（严禁自动新建文件夹）。</div>`;
+
+    wlContainer.querySelectorAll(".js-del-wl").forEach(btn => {
+      btn.onclick = () => {
+        const snapshot = readRulesFormSnapshot();
+        const idx = Number(btn.parentElement.getAttribute("data-wl-idx"));
+        snapshot.folderRules.whitelist.splice(idx, 1);
+        applySnapshotToState(snapshot);
+        renderRulesTab();
+      };
+    });
+  }
+
+  function renderSpecPreviewControls(inboxes, specCfg) {
+    const sel = $("spec-preview-inbox");
+    const prevValue = sel ? sel.value : "";
+    if (sel) {
+      if (inboxes.length === 0) {
+        sel.innerHTML = `<option value="__virtual__">示例收件箱预览</option>`;
+      } else {
+        sel.innerHTML = inboxes.map(ibx =>
+          `<option value="${escapeHtml(ibx.id)}">${escapeHtml(ibx.name)}</option>`
+        ).join("");
+        if (prevValue && inboxes.some(i => i.id === prevValue)) {
+          sel.value = prevValue;
+        }
+      }
+    }
+
+    const isCustomFull = !!(specCfg && specCfg.useCustomFullMarkdown);
+    const badge = $("spec-mode-badge");
+    const toggleBtn = $("btn-toggle-full-edit");
+    const fullBox = $("spec-full-md");
+
+    if (badge) {
+      badge.textContent = isCustomFull ? "已手动编辑全文" : "自动联动生成";
+      badge.className = `badge ${isCustomFull ? "badge-warn" : "badge-ok"}`;
+    }
+    if (fullBox) {
+      fullBox.readOnly = !state.isFullSpecUnlocked;
+    }
+    if (toggleBtn) {
+      if (state.isFullSpecUnlocked) {
+        toggleBtn.textContent = "锁定全文编辑框";
+      } else {
+        toggleBtn.textContent = isCustomFull ? "继续编辑全文" : "解锁直接编辑全文";
+      }
+    }
+  }
+
   function renderRulesTab() {
     const inboxes = state.libConfig.inboxes || [];
     const defaultsContainer = $("inbox-defaults-container");
@@ -547,11 +624,16 @@
 
     synContainer.querySelectorAll(".js-del-syn").forEach(btn => {
       btn.onclick = () => {
+        const snapshot = readRulesFormSnapshot();
         const idx = Number(btn.parentElement.getAttribute("data-syn-idx"));
-        state.libConfig.tagRules.synonyms.splice(idx, 1);
+        snapshot.tagRules.synonyms.splice(idx, 1);
+        applySnapshotToState(snapshot);
         renderRulesTab();
       };
     });
+
+    const whitelist = (state.libConfig.folderRules && state.libConfig.folderRules.whitelist) || [];
+    renderWhitelistRows(whitelist, folderOptions);
 
     const grpContainer = $("tag-groups-list");
     const grps = tr.standardTagGroups || [];
@@ -565,17 +647,26 @@
 
     grpContainer.querySelectorAll(".js-del-grp").forEach(btn => {
       btn.onclick = () => {
+        const snapshot = readRulesFormSnapshot();
         const idx = Number(btn.parentElement.getAttribute("data-grp-idx"));
-        state.libConfig.tagRules.standardTagGroups.splice(idx, 1);
+        snapshot.tagRules.standardTagGroups.splice(idx, 1);
+        applySnapshotToState(snapshot);
         renderRulesTab();
       };
     });
+
+    const specCfg = state.libConfig.specConfig || {};
+    $("spec-custom-notes").value = specCfg.customNotes || "";
+    renderSpecPreviewControls(inboxes, specCfg);
+    refreshSpecPreview();
   }
 
-  function collectRulesFromUI() {
+  function readRulesFormSnapshot({ filterEmptyWhitelist = false } = {}) {
+    const inboxesCopy = (state.libConfig.inboxes || []).map(ibx => ({ ...ibx }));
+
     document.querySelectorAll(".js-inbox-default-folder").forEach(sel => {
       const idx = Number(sel.getAttribute("data-idx"));
-      const ibx = state.libConfig.inboxes[idx];
+      const ibx = inboxesCopy[idx];
       if (!ibx) return;
       const opt = sel.options[sel.selectedIndex];
       ibx.defaultFolderName = sel.value || "";
@@ -584,38 +675,123 @@
 
     document.querySelectorAll(".js-inbox-default-tags").forEach(inp => {
       const idx = Number(inp.getAttribute("data-idx"));
-      const ibx = state.libConfig.inboxes[idx];
+      const ibx = inboxesCopy[idx];
       if (!ibx) return;
       ibx.defaultTags = inp.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+    });
+
+    const whitelist = [];
+    const seenFolderIds = new Set();
+    document.querySelectorAll("#folder-whitelist-list .inline-whitelist").forEach(row => {
+      const sel = row.querySelector(".js-wl-folder");
+      const def = row.querySelector(".js-wl-def").value;
+      const opt = sel.options[sel.selectedIndex];
+      const folderId = sel.value ? sel.value.trim() : "";
+      const folderPath = (opt && opt.getAttribute("data-path")) || "";
+      if (filterEmptyWhitelist) {
+        if (!folderId || seenFolderIds.has(folderId)) return;
+        seenFolderIds.add(folderId);
+      }
+      whitelist.push({ folderId, folderPath, definition: def });
     });
 
     const synonyms = [];
     document.querySelectorAll("#synonyms-list .inline-pair").forEach(row => {
       const from = row.querySelector(".js-syn-from").value.trim();
       const to = row.querySelector(".js-syn-to").value.trim();
-      if (from && to) synonyms.push({ from, to });
+      if (!filterEmptyWhitelist || (from && to)) {
+        synonyms.push({ from, to });
+      }
     });
 
     const standardTagGroups = [];
     document.querySelectorAll("#tag-groups-list .inline-group").forEach(row => {
       const group = row.querySelector(".js-grp-name").value.trim();
       const tags = row.querySelector(".js-grp-tags").value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
-      if (group) standardTagGroups.push({ group, tags });
+      if (!filterEmptyWhitelist || group) {
+        standardTagGroups.push({ group, tags });
+      }
     });
 
-    state.libConfig.tagRules = {
-      trimSpaces: $("rule-trim-spaces").checked,
-      deduplicate: $("rule-deduplicate").checked,
-      caseNormalize: $("rule-case-normalize").checked,
-      synonyms,
-      standardTagGroups
-    };
+    const curSpec = state.libConfig.specConfig || {};
+    const customNotes = $("spec-custom-notes") ? $("spec-custom-notes").value : (curSpec.customNotes || "");
+    const useCustomFullMarkdown = !!curSpec.useCustomFullMarkdown;
+    const customFullMarkdown = useCustomFullMarkdown && $("spec-full-md")
+      ? $("spec-full-md").value
+      : (curSpec.customFullMarkdown || "");
 
-    core.saveLibraryConfig(state.libraryPath, state.libConfig);
+    return {
+      ...state.libConfig,
+      inboxes: inboxesCopy,
+      folderRules: {
+        mode: "whitelist",
+        allowAutoCreate: false,
+        whitelist
+      },
+      tagRules: {
+        trimSpaces: $("rule-trim-spaces").checked,
+        deduplicate: $("rule-deduplicate").checked,
+        caseNormalize: $("rule-case-normalize").checked,
+        synonyms,
+        standardTagGroups
+      },
+      specConfig: {
+        customNotes,
+        useCustomFullMarkdown,
+        customFullMarkdown
+      }
+    };
+  }
+
+  function applySnapshotToState(snapshot) {
+    state.libConfig.inboxes = snapshot.inboxes;
+    state.libConfig.folderRules = snapshot.folderRules;
+    state.libConfig.tagRules = snapshot.tagRules;
+    state.libConfig.specConfig = snapshot.specConfig;
+  }
+
+  function buildDraftLibConfigFromUI() {
+    return readRulesFormSnapshot({ filterEmptyWhitelist: true });
+  }
+
+  function refreshSpecPreview() {
+    const fullBox = $("spec-full-md");
+    if (!fullBox || !state.libConfig) return;
+
+    const draft = buildDraftLibConfigFromUI();
+    const sel = $("spec-preview-inbox");
+    const selectedId = sel ? sel.value : "";
+    const targetInbox = (draft.inboxes || []).find(i => i.id === selectedId)
+      || (draft.inboxes && draft.inboxes[0])
+      || {
+        name: "默认收件箱",
+        path: core.CLOUD_DEFAULT_INBOX,
+        archiveDir: path.join(core.CLOUD_DEFAULT_INBOX, "_已入库归档"),
+        defaultFolderName: "",
+        defaultTags: ["收件箱入库"]
+      };
+
+    if (draft.specConfig && draft.specConfig.useCustomFullMarkdown) {
+      if (!fullBox.value || fullBox.dataset.hydratedCustom !== "1") {
+        fullBox.value = draft.specConfig.customFullMarkdown || core.generateDeliverySpecMarkdown(draft, targetInbox, state.folders);
+        fullBox.dataset.hydratedCustom = "1";
+      }
+    } else {
+      fullBox.dataset.hydratedCustom = "0";
+      fullBox.value = core.generateDeliverySpecMarkdown(draft, targetInbox, state.folders);
+    }
+  }
+
+  function collectRulesFromUI(persist = true) {
+    const snapshot = readRulesFormSnapshot({ filterEmptyWhitelist: true });
+    applySnapshotToState(snapshot);
+    if (persist) {
+      state.libConfig = core.saveLibraryConfig(state.libraryPath, state.libConfig);
+    }
   }
 
   function syncDeliverySpecs() {
-    collectRulesFromUI();
+    collectRulesFromUI(true);
     const enabled = (state.libConfig.inboxes || []).filter(i => i.enabled && i.path);
     if (enabled.length === 0) {
       setToast("没有可同步的已启用收件箱", true);
@@ -626,6 +802,7 @@
       core.writeDeliverySpec(state.libConfig, ibx, state.folders);
       written++;
     }
+    renderRulesTab();
     setToast(`已向 ${written} 个收件箱同步写入最新 00_投递规范.md`);
   }
 
@@ -706,15 +883,21 @@
     }
 
     const archiveDir = archiveInput || path.join(ibxPath, "_已入库归档");
+    let targetInbox = null;
+    let shouldInitialize = false;
+
     if (id) {
       const existing = state.libConfig.inboxes.find(x => x.id === id);
       if (existing) {
+        const pathChanged = core.normalizeWinPath(existing.path) !== core.normalizeWinPath(ibxPath);
         existing.name = name;
         existing.path = ibxPath;
         existing.archiveDir = archiveDir;
+        targetInbox = existing;
+        shouldInitialize = pathChanged && !fs.existsSync(path.join(ibxPath, "00_投递规范.md"));
       }
     } else {
-      state.libConfig.inboxes.push({
+      targetInbox = {
         id: core.makeInboxId(name),
         name,
         path: ibxPath,
@@ -723,13 +906,28 @@
         defaultFolderId: "",
         defaultFolderName: "",
         defaultTags: []
-      });
+      };
+      state.libConfig.inboxes.push(targetInbox);
+      shouldInitialize = true;
     }
 
-    core.saveLibraryConfig(state.libraryPath, state.libConfig);
+    state.libConfig = core.saveLibraryConfig(state.libraryPath, state.libConfig);
+
+    let initMsg = `已保存收件箱「${name}」`;
+    let initFailed = false;
+    if (shouldInitialize && targetInbox) {
+      try {
+        core.initializeInbox(state.libConfig, targetInbox, state.folders);
+        initMsg = `已保存收件箱「${name}」，并自动初始化写入 00_投递规范.md`;
+      } catch (err) {
+        initFailed = true;
+        initMsg = `已保存收件箱「${name}」，但自动初始化规范失败：${err && err.message ? err.message : String(err)}`;
+      }
+    }
+
     closeInboxModal();
     renderAll();
-    setToast(`已保存收件箱「${name}」`);
+    setToast(initMsg, initFailed);
   }
 
   async function browseDirectory(title) {
@@ -786,6 +984,13 @@
     $("btn-scan-inbox").onclick = () => runScan(false);
     $("btn-run-import").onclick = () => runManualImport();
 
+    $("btn-close-img-preview").onclick = closeImagePreviewModal;
+    $("modal-img-preview").onclick = e => {
+      if (e.target === $("modal-img-preview")) {
+        closeImagePreviewModal();
+      }
+    };
+
     $("chk-archive-all").onchange = e => {
       document.querySelectorAll(".chk-archive-item").forEach(chk => {
         chk.checked = e.target.checked;
@@ -795,22 +1000,98 @@
     $("btn-delete-selected-archives").onclick = deleteSelectedArchives;
     $("btn-purge-7days").onclick = () => purgeOldArchives(7);
 
+    $("btn-add-whitelist-folder").onclick = () => {
+      const snapshot = readRulesFormSnapshot();
+      applySnapshotToState(snapshot);
+      const existingIds = new Set((state.libConfig.folderRules.whitelist || []).map(w => w.folderId).filter(Boolean));
+      const candidate = (state.folderMaps.flatOptions || []).find(fo => !existingIds.has(fo.id));
+      state.libConfig.folderRules.whitelist.push({
+        folderId: candidate ? candidate.id : "",
+        folderPath: candidate ? candidate.path : "",
+        definition: ""
+      });
+      renderRulesTab();
+    };
     $("btn-add-synonym").onclick = () => {
-      collectRulesFromUI();
+      const snapshot = readRulesFormSnapshot();
+      applySnapshotToState(snapshot);
       state.libConfig.tagRules.synonyms.push({ from: "", to: "" });
       renderRulesTab();
     };
     $("btn-add-tag-group").onclick = () => {
-      collectRulesFromUI();
+      const snapshot = readRulesFormSnapshot();
+      applySnapshotToState(snapshot);
       state.libConfig.tagRules.standardTagGroups.push({ group: "", tags: [] });
       renderRulesTab();
     };
     $("btn-save-rules").onclick = () => {
-      collectRulesFromUI();
+      collectRulesFromUI(true);
       renderAll();
-      setToast("已保存当前库的投递与标签规范");
+      setToast("已保存当前库的投递、白名单与标签规范");
     };
     $("btn-sync-spec").onclick = syncDeliverySpecs;
+
+    $("spec-preview-inbox").onchange = () => {
+      if (state.libConfig && state.libConfig.specConfig && !state.libConfig.specConfig.useCustomFullMarkdown) {
+        refreshSpecPreview();
+      }
+    };
+    $("btn-toggle-full-edit").onclick = () => {
+      if (!state.libConfig) return;
+      const specCfg = state.libConfig.specConfig;
+      const fullBox = $("spec-full-md");
+      if (!state.isFullSpecUnlocked) {
+        if (!specCfg.useCustomFullMarkdown) {
+          specCfg.customFullMarkdown = fullBox.value || "";
+          specCfg.useCustomFullMarkdown = true;
+          fullBox.dataset.hydratedCustom = "1";
+        }
+        state.isFullSpecUnlocked = true;
+        renderSpecPreviewControls(state.libConfig.inboxes || [], specCfg);
+        fullBox.focus();
+        setToast("已解锁直接编辑完整 00_投递规范.md（保存或同步后生效）");
+      } else {
+        specCfg.customFullMarkdown = fullBox.value || "";
+        state.isFullSpecUnlocked = false;
+        renderSpecPreviewControls(state.libConfig.inboxes || [], specCfg);
+        setToast("已锁定全文编辑框（保留手动编辑的规范全文）");
+      }
+    };
+    $("btn-reset-full-spec").onclick = () => {
+      if (!state.libConfig) return;
+      const specCfg = state.libConfig.specConfig;
+      if (specCfg.useCustomFullMarkdown && !confirm("确认放弃手动修改的全文内容，恢复为根据上方白名单、标签规则和补充要求自动联动生成？")) {
+        return;
+      }
+      specCfg.useCustomFullMarkdown = false;
+      specCfg.customFullMarkdown = "";
+      state.isFullSpecUnlocked = false;
+      const fullBox = $("spec-full-md");
+      if (fullBox) fullBox.dataset.hydratedCustom = "0";
+      core.saveLibraryConfig(state.libraryPath, state.libConfig);
+      renderSpecPreviewControls(state.libConfig.inboxes || [], specCfg);
+      refreshSpecPreview();
+      setToast("已恢复自动联动生成完整 00_投递规范.md");
+    };
+
+    const rulesTab = $("tab-rules");
+    if (rulesTab) {
+      const handleRuleInput = e => {
+        const target = e.target;
+        if (!target || !state.libConfig) return;
+        if (target.id === "spec-full-md") {
+          if (state.libConfig.specConfig.useCustomFullMarkdown) {
+            state.libConfig.specConfig.customFullMarkdown = target.value;
+          }
+          return;
+        }
+        if (target.id !== "spec-preview-inbox") {
+          refreshSpecPreview();
+        }
+      };
+      rulesTab.addEventListener("input", handleRuleInput);
+      rulesTab.addEventListener("change", handleRuleInput);
+    }
 
     $("btn-browse-index-dir").onclick = async () => {
       const p = await browseDirectory("选择 AI 轻索引导出目录");
