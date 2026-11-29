@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>收件箱吸附与AI索引</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-logo" src="./logo.png" alt="Logo" />
+        <div>
+          <div class="brand-title">收件箱吸附与 AI 索引 <span class="badge">v1.0</span></div>
+          <div class="lib-meta">
+            <span class="lib-chip">当前库：<strong id="lib-name">加载中...</strong></span>
+            <span class="lib-path" id="lib-path" title="">-</span>
+            <span class="badge badge-outline">按库独立配置</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-refresh-lib" class="btn btn-secondary">刷新当前库</button>
+      </div>
+    </header>
+
+    <!-- 导航栏 -->
+    <nav class="tabs" id="main-tabs">
+      <button class="tab active" data-tab="tab-inbox">收件箱与吸附 <span class="tab-pill" id="pill-pending">0</span></button>
+      <button class="tab" data-tab="tab-archive">归档管理 <span class="tab-pill" id="pill-archive">0</span></button>
+      <button class="tab" data-tab="tab-rules">投递与标签规范</button>
+      <button class="tab" data-tab="tab-index">AI 轻索引</button>
+      <button class="tab" data-tab="tab-auto">轻量自动化</button>
+    </nav>
+
+    <!-- 主内容区 -->
+    <main class="content">
+      <!-- Tab 1: 收件箱与吸附 -->
+      <section class="tab-panel active" id="tab-inbox">
+        <div class="panel-header">
+          <div>
+            <h2>多收件箱管理</h2>
+            <p class="subtext">每个资源库独立维护收件箱，互不干扰。仅扫描顶层支持的视觉/音视频素材。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btn-add-inbox" class="btn btn-secondary">+ 添加收件箱</button>
+            <button id="btn-scan-inbox" class="btn btn-secondary">扫描待吸附</button>
+            <button id="btn-run-import" class="btn btn-primary">一键手动吸附</button>
+          </div>
+        </div>
+
+        <div id="inbox-list" class="inbox-grid"></div>
+
+        <!-- 进度条与执行结果 -->
+        <div id="import-progress-card" class="card hidden">
+          <div class="progress-head">
+            <span id="import-progress-title">准备吸附...</span>
+            <span id="import-progress-count">0 / 0</span>
+          </div>
+          <div class="progress-track">
+            <div id="import-progress-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="import-summary-pills" class="summary-pills"></div>
+          <div id="import-result-list" class="result-log"></div>
+        </div>
+
+        <!-- 扫描预览 -->
+        <div class="card">
+          <div class="card-head">
+            <h3>待吸附预览清单</h3>
+            <span id="scan-status-text" class="subtext">点击「扫描待吸附」查看各收件箱待入库明细</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>文件名</th>
+                  <th>来源收件箱</th>
+                  <th>元数据</th>
+                  <th>目标分类（含新建提示）</th>
+                  <th>清洗后标签</th>
+                  <th>备注/提示词摘要</th>
+                </tr>
+              </thead>
+              <tbody id="preview-tbody">
+                <tr><td colspan="6" class="empty-cell">暂无待处理预览，请点击上方「扫描待吸附」</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: 归档管理 -->
+      <section class="tab-panel" id="tab-archive">
+        <div class="panel-header">
+          <div>
+            <h2>按日期归档管理</h2>
+            <p class="subtext">吸附确认落盘后，原文件与伴随 .json 按北京时间 YYYY-MM-DD 归档保存，由你手动控制清理。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btn-refresh-archives" class="btn btn-secondary">刷新列表</button>
+            <button id="btn-purge-7days" class="btn btn-warning">清理 7 天前归档</button>
+            <button id="btn-delete-selected-archives" class="btn btn-danger">删除选中日期</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width:36px;"><input type="checkbox" id="chk-archive-all" /></th>
+                  <th>归档日期</th>
+                  <th>所属收件箱</th>
+                  <th>文件数</th>
+                  <th>占用空间</th>
+                  <th>距今天数</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="archive-tbody">
+                <tr><td colspan="7" class="empty-cell">暂无归档记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: 投递与标签规范 -->
+      <section class="tab-panel" id="tab-rules">
+        <div class="panel-header">
+          <div>
+            <h2>投递兜底与标签规范</h2>
+            <p class="subtext">设置无 .json 裸图的默认归类、标签清洗/同义词归一化规则，并一键更新收件箱 00_投递规范.md。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btn-save-rules" class="btn btn-secondary">保存规范配置</button>
+            <button id="btn-sync-spec" class="btn btn-primary">同步 00_投递规范.md 到收件箱</button>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>收件箱默认兜底设置</h3>
+            <p class="subtext">当投递的文件没有伴随 .json 或未指定分类时，套用以下默认值。</p>
+            <div id="inbox-defaults-container" class="stack"></div>
+          </div>
+
+          <div class="card">
+            <h3>标签清洗开关</h3>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <input type="checkbox" id="rule-trim-spaces" />
+                <span>去除标签首尾空格与空项</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="rule-deduplicate" />
+                <span>自动去重（忽略大小写重复）</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="rule-case-normalize" />
+                <span>纯英文标签统一转小写（同义词命中优先保留标准写法）</span>
+              </label>
+            </div>
+
+            <div class="divider"></div>
+            <div class="card-head">
+              <h3>同义词归一化映射</h3>
+              <button id="btn-add-synonym" class="btn btn-xs btn-secondary">+ 添加映射</button>
+            </div>
+            <div id="synonyms-list" class="stack-sm"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>标准标签分组词表（供写入 00_投递规范.md 约束 AI 口径）</h3>
+              <p class="subtext">每组一行，逗号或顿号分隔标签。</p>
+            </div>
+            <button id="btn-add-tag-group" class="btn btn-xs btn-secondary">+ 添加分组</button>
+          </div>
+          <div id="tag-groups-list" class="stack-sm"></div>
+        </div>
+      </section>
+
+      <!-- Tab 4: AI 轻索引 -->
+      <section class="tab-panel" id="tab-index">
+        <div class="panel-header">
+          <div>
+            <h2>AI 省 Token 轻索引</h2>
+            <p class="subtext">直接通过 Eagle 内存 API 秒级导出全库分类树与单行摘要表，供 GoGo、Codex、Antigravity 低成本查图。</p>
+          </div>
+          <div class="btn-group">
+            <button id="btn-open-index-dir" class="btn btn-secondary">打开索引目录</button>
+            <button id="btn-export-index" class="btn btn-primary">一键手动更新索引</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="form-row">
+            <label>当前资源库索引导出目录</label>
+            <div class="input-with-btn">
+              <input type="text" id="index-output-dir" placeholder="例如：I:\我的云端硬盘\AIGC视觉参考库_索引" />
+              <button id="btn-browse-index-dir" class="btn btn-secondary">浏览...</button>
+              <button id="btn-save-index-dir" class="btn btn-secondary">保存目录</button>
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-box">
+              <div class="stat-label">上次更新索引时间</div>
+              <div class="stat-val" id="idx-stat-time">-</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">索引包含素材数</div>
+              <div class="stat-val" id="idx-stat-count">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">输出文件</div>
+              <div class="stat-val small" id="idx-stat-files">eagle_index.md / .json</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 5: 轻量自动化 -->
+      <section class="tab-panel" id="tab-auto">
+        <div class="panel-header">
+          <div>
+            <h2>轻量内部自动化设置</h2>
+            <p class="subtext">完全运行在 Eagle 插件内部，零系统计划任务、零后台常驻进程，默认全部关闭。</p>
+          </div>
+          <button id="btn-save-auto" class="btn btn-primary">保存设置</button>
+        </div>
+
+        <div class="card">
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <input type="checkbox" id="auto-scan-open" />
+              <div>
+                <div><strong>打开插件窗口时自动扫描待吸附数量</strong></div>
+                <div class="subtext">仅统计预览并更新角标数字，绝不自动移动或导入任何文件。</div>
+              </div>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="auto-refresh-index" />
+              <div>
+                <div><strong>手动吸附完成后自动刷新一次 AI 轻索引</strong></div>
+                <div class="subtext">当手动吸附至少成功 1 个素材后，自动导出最新 eagle_index.md 与 eagle_index.json。</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="divider"></div>
+          <div class="config-info-row">
+            <div>
+              <div class="subtext">独立配置文件位置（按资源库路径分键隔离）：</div>
+              <code id="config-file-path">-</code>
+            </div>
+            <button id="btn-open-config-dir" class="btn btn-secondary">打开配置目录</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部状态提示 -->
+    <footer class="toast-bar" id="toast-bar">就绪</footer>
+  </div>
+
+  <!-- 新增/编辑收件箱弹窗 -->
+  <div id="modal-inbox" class="modal-backdrop hidden">
+    <div class="modal">
+      <h3 id="modal-inbox-title">添加收件箱</h3>
+      <input type="hidden" id="edit-inbox-id" />
+      <div class="form-row">
+        <label>收件箱名称</label>
+        <input type="text" id="edit-inbox-name" placeholder="例如：云盘默认收件箱" />
+      </div>
+      <div class="form-row">
+        <label>收件箱文件夹路径</label>
+        <div class="input-with-btn">
+          <input type="text" id="edit-inbox-path" placeholder="选择或输入收件箱目录" />
+          <button id="btn-browse-inbox-path" class="btn btn-secondary">浏览...</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>归档存放目录（默认：&lt;收件箱&gt;\_已入库归档）</label>
+        <div class="input-with-btn">
+          <input type="text" id="edit-inbox-archive" placeholder="留空则默认在收件箱下建 _已入库归档" />
+          <button id="btn-browse-archive-path" class="btn btn-secondary">浏览...</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-cancel-inbox" class="btn btn-secondary">取消</button>
+        <button id="btn-save-inbox" class="btn btn-primary">保存收件箱</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./core.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

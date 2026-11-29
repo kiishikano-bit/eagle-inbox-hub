@@ -1,0 +1,33 @@
+{
+  "id": "a7c4e910-5b2f-4e8a-9c3d-1f6b8e2d4a91",
+  "version": "1.0.0",
+  "platform": "all",
+  "arch": "all",
+  "name": "收件箱吸附与AI索引",
+  "logo": "/logo.png",
+  "keywords": [
+    "收件箱",
+    "吸附",
+    "归档",
+    "索引",
+    "AI",
+    "inbox"
+  ],
+  "devTools": false,
+  "main": {
+    "url": "index.html",
+    "width": 1120,
+    "height": 760,
+    "minWidth": 880,
+    "minHeight": 620,
+    "alwaysOnTop": false,
+    "frame": true,
+    "fullscreenable": true,
+    "maximizable": true,
+    "minimizable": true,
+    "resizable": true,
+    "backgroundColor": "#14161a",
+    "multiple": false,
+    "runAfterInstall": false
+  }
+}
