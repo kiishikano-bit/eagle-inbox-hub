@@ -5,7 +5,7 @@
 ## 目录结构
 
 ```text
-Eagle自动吸附插件/
+Eagle插件开发/
 ├── README.md                         # 本总览文档
 ├── v0.1_脚本原型归档/                # 早期 Windows 计划任务 + Local HTTP API 脚本原型与设计定稿
 │   ├── 00_v0.1定稿方案与架构设计.md
@@ -42,5 +42,5 @@ Eagle自动吸附插件/
 - **已部署路径**：`C:\Users\Admin\AppData\Roaming\Eagle\plugins\a7c4e910-5b2f-4e8a-9c3d-1f6b8e2d4a91\`
 - **运行单元测试**：
   ```powershell
-  node "H:\Antigravity\产品开发\Eagle自动吸附插件\v1.0\plugin\tests\core.test.js"
+  node "H:\产品开发\Eagle插件开发\v1.0\plugin\tests\core.test.js"
   ```
